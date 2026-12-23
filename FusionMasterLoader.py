@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -32,28 +32,32 @@ handlers = []
 _icon_path = None
 
 def run(context):
-    global app, ui, _icon_path
+    global app, ui, _icon_path, handlers
     try:
         app = adsk.core.Application.get()
         ui = app.userInterface
+        handlers = []  # clear any previous handlers
 
         script_dir = os.path.dirname(os.path.abspath(__file__))
         _icon_path = os.path.join(script_dir, 'resources')
 
-        cmd_def = ui.commandDefinitions.itemById('MasterLoaderCmd')
-        if not cmd_def:
-            cmd_def = ui.commandDefinitions.addButtonDefinition(
-                'MasterLoaderCmd',
-                'Master Loader',
-                'Install and manage Fusion add-ins from GitHub',
-                _icon_path
-            )
+        # Always start clean — delete any leftover command definition
+        old_cmd = ui.commandDefinitions.itemById('MasterLoaderCmd')
+        if old_cmd:
+            old_cmd.deleteMe()
+
+        cmd_def = ui.commandDefinitions.addButtonDefinition(
+            'MasterLoaderCmd',
+            'Master Loader',
+            'Install and manage Fusion add-ins from GitHub',
+            _icon_path
+        )
 
         on_created = MasterLoaderCreatedHandler()
         cmd_def.commandCreated.add(on_created)
         handlers.append(on_created)
 
-        # Place on UTILITIES tab
+        # Place on UTILITIES tab — remove old control first
         try:
             design_ws = ui.workspaces.itemById('FusionSolidEnvironment')
             if design_ws:
@@ -73,15 +77,17 @@ def run(context):
                     if not panel:
                         panel = utilities_tab.toolbarPanels.add('MasterLoaderPanel', 'Master Loader')
                     if panel:
+                        # Remove any existing control so we get a fresh binding
                         existing = panel.controls.itemById('MasterLoaderCmd')
-                        if not existing:
-                            ctrl = panel.controls.addCommand(cmd_def)
-                            if ctrl:
-                                try:
-                                    ctrl.isPromoted = True
-                                    ctrl.isPromotedByDefault = True
-                                except:
-                                    pass
+                        if existing:
+                            existing.deleteMe()
+                        ctrl = panel.controls.addCommand(cmd_def)
+                        if ctrl:
+                            try:
+                                ctrl.isPromoted = True
+                                ctrl.isPromotedByDefault = True
+                            except:
+                                pass
         except:
             pass
 
@@ -90,12 +96,28 @@ def run(context):
             ui.messageBox('Master Loader failed to start:\n{}'.format(traceback.format_exc()))
 
 def stop(context):
+    global handlers
     try:
+        # Remove toolbar control first
+        design_ws = ui.workspaces.itemById('FusionSolidEnvironment')
+        if design_ws:
+            for i in range(design_ws.toolbarTabs.count):
+                tab = design_ws.toolbarTabs.item(i)
+                if tab and 'UTILITIES' in (tab.name or '').upper():
+                    for j in range(tab.toolbarPanels.count):
+                        p = tab.toolbarPanels.item(j)
+                        if p:
+                            ctrl = p.controls.itemById('MasterLoaderCmd')
+                            if ctrl:
+                                ctrl.deleteMe()
+                    break
+        # Then remove the command definition
         cmd_def = ui.commandDefinitions.itemById('MasterLoaderCmd')
         if cmd_def:
             cmd_def.deleteMe()
     except:
         pass
+    handlers = []
 
 # ---------------------------------------------------------------------------
 # Config (persisted GitHub paths)
