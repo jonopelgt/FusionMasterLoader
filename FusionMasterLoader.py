@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -218,18 +218,26 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
                 changed.value = False
 
             elif changed.id == 'updateAllBtn' and changed.value:
+                ui.messageBox("Starting Update All...")
                 results = []
                 repos = load_repos()
                 for name in repos.keys():
                     if is_outdated(name):
-                        results.append(update_and_restart(name))
+                        try:
+                            results.append(update_and_restart(name))
+                        except Exception as e:
+                            results.append(f"{name} failed: {str(e)}")
                 ui.messageBox('\n\n'.join(results) if results else "All known add-ins are up to date.")
                 changed.value = False
 
             elif changed.id.startswith('update_') and changed.value:
                 name = changed.id[len('update_'):]
-                result = update_and_restart(name)
-                ui.messageBox(result)
+                ui.messageBox(f"Starting update for {name}...")
+                try:
+                    result = update_and_restart(name)
+                    ui.messageBox(result)
+                except Exception as e:
+                    ui.messageBox(f"Update failed for {name}:\n{traceback.format_exc()}")
                 changed.value = False
 
             elif changed.id.startswith('edit_') and changed.value:
