@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.5.3"
+VERSION = "1.5.4"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -170,6 +170,9 @@ class MasterLoaderCreatedHandler(adsk.core.CommandCreatedEventHandler):
 
             build_addin_controls(inputs)
 
+            # Status area at the bottom
+            inputs.addTextBoxCommandInput('statusBox', 'Status', 'Ready.', 4, True)
+
             on_input = MasterLoaderInputHandler()
             cmd.inputChanged.add(on_input)
             handlers.append(on_input)
@@ -215,32 +218,34 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
 
             if changed.id == 'addBtn' and changed.value:
                 url = inputs.itemById('newRepoUrl').value.strip()
+                status = inputs.itemById('statusBox')
                 if url:
+                    status.text = f"Adding from {url}..."
                     result = install_from_github(url)
-                    # Remember the path
                     name = extract_addin_name_from_url(url)
                     if name:
                         save_repo(name, url)
-                    ui.messageBox(result + "\n\nClose and reopen Master Loader to see the new plugin.")
+                    status.text = result + "\n\nClose and reopen to see the new plugin."
                 else:
-                    ui.messageBox("Enter a GitHub path (e.g. https://github.com/user/repo)")
+                    status.text = "Enter a GitHub path (e.g. https://github.com/user/repo)"
                 changed.value = False
 
             elif changed.id == 'refreshBtn' and changed.value:
-                # Force a fresh check and report results
-                lines = ["Version check (from stored GitHub paths):\n"]
+                status = inputs.itemById('statusBox')
+                lines = ["Version check (from stored GitHub paths):"]
                 if os.path.isdir(ADDINS_DIR):
                     for name in sorted(os.listdir(ADDINS_DIR)):
                         if os.path.isdir(os.path.join(ADDINS_DIR, name)):
                             local = get_local_version(name)
                             gh = get_github_version(name)
-                            status = "OUT OF DATE" if (gh != '?' and local != gh) else "OK"
-                            lines.append(f"{name}: Local {local} | GitHub {gh} → {status}")
-                ui.messageBox('\n'.join(lines) + "\n\nClose and reopen Master Loader to refresh the buttons.")
+                            st = "OUT OF DATE" if (gh != '?' and local != gh) else "OK"
+                            lines.append(f"{name}: Local {local} | GitHub {gh} → {st}")
+                status.text = '\n'.join(lines) + "\n\nClose and reopen to refresh the buttons."
                 changed.value = False
 
             elif changed.id == 'updateAllBtn' and changed.value:
-                ui.messageBox("Starting Update All...")
+                status = inputs.itemById('statusBox')
+                status.text = "Starting Update All..."
                 results = []
                 repos = load_repos()
                 for name in repos.keys():
@@ -249,26 +254,26 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
                             results.append(update_and_restart(name))
                         except Exception as e:
                             results.append(f"{name} failed: {str(e)}")
-                ui.messageBox('\n\n'.join(results) if results else "All known add-ins are up to date.")
+                status.text = '\n\n'.join(results) if results else "All known add-ins are up to date."
                 changed.value = False
 
             elif changed.id.startswith('update_') and changed.value:
                 name = changed.id[len('update_'):]
-                ui.messageBox(f"Starting update for {name}...")
+                status = inputs.itemById('statusBox')
+                status.text = f"Starting update for {name}..."
                 try:
                     result = update_and_restart(name)
-                    ui.messageBox(result)
+                    status.text = result
                 except Exception as e:
-                    ui.messageBox(f"Update failed for {name}:\n{traceback.format_exc()}")
+                    status.text = f"Update failed for {name}:\n{traceback.format_exc()}"
                 changed.value = False
 
             elif changed.id.startswith('edit_') and changed.value:
                 name = changed.id[len('edit_'):]
                 repos = load_repos()
                 current = repos.get(name, '')
-                # Simple prompt via message box + use the top input field
                 inputs.itemById('newRepoUrl').value = current or 'https://github.com/user/repo'
-                ui.messageBox(f"Edit GitHub path for {name}.\nThe path is now in the top field.\nClick + Add Plugin (or re-open and use Update) to save it.")
+                inputs.itemById('statusBox').text = f"Edit GitHub path for {name}.\nPath is now in the top field.\nClick + Add Plugin to save it."
                 changed.value = False
 
         except:
