@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -302,27 +302,49 @@ def get_local_version(addin_name):
         return "?"
 
 def get_github_version(addin_name):
-    """Fetch version from the stored GitHub path (tries main then master). Cache-busted."""
+    """Fetch version via the GitHub API (more up-to-date than raw CDN)."""
     repos = load_repos()
     repo = repos.get(addin_name)
     if not repo:
         return "?"
-    repo = repo.rstrip('/')
-    raw_base = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/')
-    # Cache-bust so we don't get a stale CDN response
-    import time
-    bust = str(int(time.time()))
-    for branch in ('main', 'master'):
-        raw_url = f"{raw_base}/{branch}/{addin_name}.manifest?t={bust}"
-        try:
+    try:
+        # Convert https://github.com/owner/repo → API contents URL
+        parts = repo.rstrip('/').replace('https://github.com/', '').split('/')
+        if len(parts) < 2:
+            return "?"
+        owner, repo_name = parts[0], parts[1]
+        api_url = f"https://api.github.com/repos/{owner}/{repo_name}/contents/{addin_name}.manifest"
+        # Cache-bust
+        import time
+        api_url += f"?t={int(time.time())}"
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                'User-Agent': 'FusionMasterLoader',
+                'Accept': 'application/vnd.github.raw',
+                'Cache-Control': 'no-cache'
+            }
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode())
+            ver = data.get('version')
+            if ver:
+                return str(ver)
+    except:
+        pass
+    # Fallback to raw CDN with cache-bust
+    try:
+        raw_base = repo.rstrip('/').replace('https://github.com/', 'https://raw.githubusercontent.com/')
+        for branch in ('main', 'master'):
+            raw_url = f"{raw_base}/{branch}/{addin_name}.manifest?t={int(time.time())}"
             req = urllib.request.Request(raw_url, headers={'User-Agent': 'FusionMasterLoader', 'Cache-Control': 'no-cache'})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode())
                 ver = data.get('version')
                 if ver:
                     return str(ver)
-        except:
-            continue
+    except:
+        pass
     return "?"
 
 def is_outdated(addin_name):
