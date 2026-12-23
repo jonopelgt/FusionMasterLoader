@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -267,18 +267,20 @@ def get_local_version(addin_name):
         return "?"
 
 def get_github_version(addin_name):
-    """Fetch version from the stored GitHub path (tries main then master)."""
+    """Fetch version from the stored GitHub path (tries main then master). Cache-busted."""
     repos = load_repos()
     repo = repos.get(addin_name)
     if not repo:
         return "?"
-    # Normalize
     repo = repo.rstrip('/')
     raw_base = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/')
+    # Cache-bust so we don't get a stale CDN response
+    import time
+    bust = str(int(time.time()))
     for branch in ('main', 'master'):
-        raw_url = f"{raw_base}/{branch}/{addin_name}.manifest"
+        raw_url = f"{raw_base}/{branch}/{addin_name}.manifest?t={bust}"
         try:
-            req = urllib.request.Request(raw_url, headers={'User-Agent': 'FusionMasterLoader'})
+            req = urllib.request.Request(raw_url, headers={'User-Agent': 'FusionMasterLoader', 'Cache-Control': 'no-cache'})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode())
                 ver = data.get('version')
