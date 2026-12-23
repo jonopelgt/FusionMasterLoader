@@ -1,0 +1,11 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "addin",
+  "author": "Grok Prototype",
+  "description": {
+    "": "Master Loader — install and manage Fusion add-ins from GitHub with a UI"
+  },
+  "supportedOS": "windows|mac",
+  "editEnabled": true,
+  "version": "1.0.0"
+}
