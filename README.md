@@ -2,7 +2,7 @@
 
 Master Loader for Autodesk Fusion 360.
 
-**Version:** 1.5.0
+**Version:** 1.5.1
 
 ## Features
 - **CD + plug icon** on the UTILITIES menu
@@ -12,8 +12,8 @@ Master Loader for Autodesk Fusion 360.
   - Up-to-date add-ins show **OK**
   - Out-of-date add-ins show an individual **Update** button
 - **Update All Out-of-Date** button
-- **Auto restart**: after updating files, the add-in is automatically stopped and restarted using the Fusion scripts API
-- **Refresh List** shows the actual Local vs GitHub version for every add-in
+- **Auto restart**: after updating files, the add-in is automatically stopped and restarted
+- **Refresh List** shows the actual Local vs GitHub version (cache-busted so it always sees the latest)
 - GitHub paths are saved locally so they persist across sessions
 
 ## Installation
@@ -29,11 +29,11 @@ Then run **FusionMasterLoader** from Scripts and Add-Ins.
 1. Click the **Master Loader** icon on the UTILITIES tab.
 2. To add a new plugin: paste a GitHub path and click **+ Add Plugin**.
 3. To change a plugin's GitHub path: click its **Edit path** button, update the path in the top field, then click **+ Add Plugin**.
-4. Click **Refresh List** to see live Local vs GitHub versions.
+4. Click **Refresh List** to see live Local vs GitHub versions (now bypasses CDN cache).
 5. Click an individual **Update** button or **Update All Out-of-Date**.
 6. The add-in is stopped, files are replaced, and it is restarted automatically.
 
 ## Notes
 - GitHub paths are stored in `~/.fusion_masterloader_repos.json`.
-- Auto restart uses `app.scripts` (preview API). If restart fails, you can still Stop/Run manually in Scripts and Add-Ins.
+- Version checks now include a cache-buster so GitHub's raw CDN does not return a stale manifest.
 - Close and reopen the Master Loader dialog after updates to refresh the button list.
