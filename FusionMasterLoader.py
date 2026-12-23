@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -205,7 +205,16 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
                 changed.value = False
 
             elif changed.id == 'refreshBtn' and changed.value:
-                ui.messageBox("Close this dialog and open Master Loader again.\nRefresh will re-check the latest version from each stored GitHub path.")
+                # Force a fresh check and report results
+                lines = ["Version check (from stored GitHub paths):\n"]
+                if os.path.isdir(ADDINS_DIR):
+                    for name in sorted(os.listdir(ADDINS_DIR)):
+                        if os.path.isdir(os.path.join(ADDINS_DIR, name)):
+                            local = get_local_version(name)
+                            gh = get_github_version(name)
+                            status = "OUT OF DATE" if (gh != '?' and local != gh) else "OK"
+                            lines.append(f"{name}: Local {local} | GitHub {gh} → {status}")
+                ui.messageBox('\n'.join(lines) + "\n\nClose and reopen Master Loader to refresh the buttons.")
                 changed.value = False
 
             elif changed.id == 'updateAllBtn' and changed.value:
@@ -258,24 +267,26 @@ def get_local_version(addin_name):
         return "?"
 
 def get_github_version(addin_name):
+    """Fetch version from the stored GitHub path (tries main then master)."""
     repos = load_repos()
     repo = repos.get(addin_name)
     if not repo:
         return "?"
-    raw_url = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/') + '/main/' + addin_name + '.manifest'
-    try:
-        with urllib.request.urlopen(raw_url, timeout=5) as resp:
-            data = json.loads(resp.read().decode())
-            return data.get('version', '?')
-    except:
-        # Try master branch
+    # Normalize
+    repo = repo.rstrip('/')
+    raw_base = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/')
+    for branch in ('main', 'master'):
+        raw_url = f"{raw_base}/{branch}/{addin_name}.manifest"
         try:
-            raw_url = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/') + '/master/' + addin_name + '.manifest'
-            with urllib.request.urlopen(raw_url, timeout=5) as resp:
+            req = urllib.request.Request(raw_url, headers={'User-Agent': 'FusionMasterLoader'})
+            with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode())
-                return data.get('version', '?')
+                ver = data.get('version')
+                if ver:
+                    return str(ver)
         except:
-            return "?"
+            continue
+    return "?"
 
 def is_outdated(addin_name):
     local = get_local_version(addin_name)
