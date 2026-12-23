@@ -14,7 +14,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -112,8 +112,11 @@ class MasterLoaderCreatedHandler(adsk.core.CommandCreatedEventHandler):
             inputs.addTextBoxCommandInput('info', '',
                 f'Master Loader  v{VERSION}\n'
                 'Up-to-date add-ins show OK. Out-of-date ones have an Update button.\n'
-                'Update stops the add-in, replaces files, and restarts it.',
+                'Use + to add a new plugin from a GitHub path.',
                 4, True)
+
+            inputs.addStringValueInput('newRepoUrl', 'GitHub path to add', 'https://github.com/user/repo')
+            inputs.addBoolValueInput('addBtn', '+ Add Plugin', False, '', False)
 
             inputs.addBoolValueInput('updateAllBtn', 'Update All Out-of-Date', False, '', False)
             inputs.addBoolValueInput('refreshBtn', 'Refresh List', False, '', False)
@@ -160,7 +163,16 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
             changed = args.input
             inputs = args.inputs
 
-            if changed.id == 'refreshBtn' and changed.value:
+            if changed.id == 'addBtn' and changed.value:
+                url = inputs.itemById('newRepoUrl').value.strip()
+                if url:
+                    result = install_from_github(url)
+                    ui.messageBox(result + "\n\nClose and reopen Master Loader to see the new plugin.")
+                else:
+                    ui.messageBox("Enter a GitHub path (e.g. https://github.com/user/repo)")
+                changed.value = False
+
+            elif changed.id == 'refreshBtn' and changed.value:
                 # Simplest refresh: tell user to close and reopen the dialog
                 ui.messageBox("Close this dialog and open Master Loader again to refresh the list.")
                 changed.value = False
