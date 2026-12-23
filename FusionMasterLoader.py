@@ -1,8 +1,7 @@
 # FusionMasterLoader.py
-# Master Loader v1.2.0
-# Per-add-in status (OK or Update button) + Update All
-# Stop → update files → restart for each add-in
-# CD + plug icon on UTILITIES menu
+# Master Loader v1.4.0
+# + Add Plugin, Edit GitHub path per plugin, Refresh checks latest from stored path
+# Per-add-in OK / Update, Update All, CD+plug icon
 
 import adsk.core
 import adsk.fusion
@@ -14,14 +13,15 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
 )
+CONFIG_FILE = os.path.join(os.path.expanduser("~"), ".fusion_masterloader_repos.json")
 
-# Known GitHub mappings (extend as needed)
-KNOWN_REPOS = {
+# Default known mappings (can be overridden by the config file)
+DEFAULT_REPOS = {
     'FusionTimeTracker': 'https://github.com/jonopelgt/FusionTimeTracker',
     'FusionMasterLoader': 'https://github.com/jonopelgt/FusionMasterLoader',
 }
@@ -37,7 +37,6 @@ def run(context):
         app = adsk.core.Application.get()
         ui = app.userInterface
 
-        # Icon folder (resources next to this script)
         script_dir = os.path.dirname(os.path.abspath(__file__))
         _icon_path = os.path.join(script_dir, 'resources')
 
@@ -99,6 +98,29 @@ def stop(context):
         pass
 
 # ---------------------------------------------------------------------------
+# Config (persisted GitHub paths)
+# ---------------------------------------------------------------------------
+def load_repos():
+    repos = dict(DEFAULT_REPOS)
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, 'r') as f:
+                stored = json.load(f)
+                repos.update(stored)
+        except:
+            pass
+    return repos
+
+def save_repo(addin_name, repo_url):
+    repos = load_repos()
+    repos[addin_name] = repo_url.strip()
+    try:
+        with open(CONFIG_FILE, 'w') as f:
+            json.dump(repos, f, indent=2)
+    except:
+        pass
+
+# ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
 class MasterLoaderCreatedHandler(adsk.core.CommandCreatedEventHandler):
@@ -111,9 +133,10 @@ class MasterLoaderCreatedHandler(adsk.core.CommandCreatedEventHandler):
 
             inputs.addTextBoxCommandInput('info', '',
                 f'Master Loader  v{VERSION}\n'
-                'Up-to-date add-ins show OK. Out-of-date ones have an Update button.\n'
-                'Use + to add a new plugin from a GitHub path.',
-                4, True)
+                'Up-to-date = OK. Out-of-date = Update button.\n'
+                '+ Add Plugin or Edit to set/change a GitHub path.\n'
+                'Refresh checks the latest version from the stored GitHub path.',
+                5, True)
 
             inputs.addStringValueInput('newRepoUrl', 'GitHub path to add', 'https://github.com/user/repo')
             inputs.addBoolValueInput('addBtn', '+ Add Plugin', False, '', False)
@@ -123,7 +146,6 @@ class MasterLoaderCreatedHandler(adsk.core.CommandCreatedEventHandler):
 
             inputs.addTextBoxCommandInput('sep', '', '— Installed Add-ins —', 1, True)
 
-            # Dynamic per-add-in controls
             build_addin_controls(inputs)
 
             on_input = MasterLoaderInputHandler()
@@ -135,11 +157,11 @@ class MasterLoaderCreatedHandler(adsk.core.CommandCreatedEventHandler):
                 ui.messageBox('Command created failed:\n{}'.format(traceback.format_exc()))
 
 def build_addin_controls(inputs):
-    """Create a status line (and Update button if needed) for each add-in."""
     if not os.path.isdir(ADDINS_DIR):
         inputs.addTextBoxCommandInput('none', '', '(AddIns folder not found)', 1, True)
         return
 
+    repos = load_repos()
     for name in sorted(os.listdir(ADDINS_DIR)):
         path = os.path.join(ADDINS_DIR, name)
         if not os.path.isdir(path):
@@ -147,15 +169,21 @@ def build_addin_controls(inputs):
         local_ver = get_local_version(name)
         gh_ver = get_github_version(name)
         is_outdated = (gh_ver != '?' and local_ver != gh_ver)
+        repo = repos.get(name, '')
 
         status = f"{name}   Local: {local_ver}   GitHub: {gh_ver}"
+        if repo:
+            status += f"\n  Path: {repo}"
         if is_outdated:
             status += "   — OUT OF DATE"
-            inputs.addTextBoxCommandInput(f'status_{name}', '', status, 1, True)
+            inputs.addTextBoxCommandInput(f'status_{name}', '', status, 2, True)
             inputs.addBoolValueInput(f'update_{name}', f'Update {name}', False, '', False)
         else:
             status += "   — OK"
-            inputs.addTextBoxCommandInput(f'status_{name}', '', status, 1, True)
+            inputs.addTextBoxCommandInput(f'status_{name}', '', status, 2, True)
+
+        # Edit button for every plugin
+        inputs.addBoolValueInput(f'edit_{name}', f'Edit path for {name}', False, '', False)
 
 class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
     def notify(self, args):
@@ -167,19 +195,23 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
                 url = inputs.itemById('newRepoUrl').value.strip()
                 if url:
                     result = install_from_github(url)
+                    # Remember the path
+                    name = extract_addin_name_from_url(url)
+                    if name:
+                        save_repo(name, url)
                     ui.messageBox(result + "\n\nClose and reopen Master Loader to see the new plugin.")
                 else:
                     ui.messageBox("Enter a GitHub path (e.g. https://github.com/user/repo)")
                 changed.value = False
 
             elif changed.id == 'refreshBtn' and changed.value:
-                # Simplest refresh: tell user to close and reopen the dialog
-                ui.messageBox("Close this dialog and open Master Loader again to refresh the list.")
+                ui.messageBox("Close this dialog and open Master Loader again.\nRefresh will re-check the latest version from each stored GitHub path.")
                 changed.value = False
 
             elif changed.id == 'updateAllBtn' and changed.value:
                 results = []
-                for name in list(KNOWN_REPOS.keys()):
+                repos = load_repos()
+                for name in repos.keys():
                     if is_outdated(name):
                         results.append(update_and_restart(name))
                 ui.messageBox('\n\n'.join(results) if results else "All known add-ins are up to date.")
@@ -191,6 +223,15 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
                 ui.messageBox(result)
                 changed.value = False
 
+            elif changed.id.startswith('edit_') and changed.value:
+                name = changed.id[len('edit_'):]
+                repos = load_repos()
+                current = repos.get(name, '')
+                # Simple prompt via message box + use the top input field
+                inputs.itemById('newRepoUrl').value = current or 'https://github.com/user/repo'
+                ui.messageBox(f"Edit GitHub path for {name}.\nThe path is now in the top field.\nClick + Add Plugin (or re-open and use Update) to save it.")
+                changed.value = False
+
         except:
             if ui:
                 ui.messageBox(traceback.format_exc())
@@ -198,6 +239,13 @@ class MasterLoaderInputHandler(adsk.core.InputChangedEventHandler):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def extract_addin_name_from_url(repo_url):
+    """Best-effort name from the last part of the GitHub URL."""
+    try:
+        return repo_url.rstrip('/').split('/')[-1]
+    except:
+        return None
+
 def get_local_version(addin_name):
     manifest = os.path.join(ADDINS_DIR, addin_name, addin_name + '.manifest')
     if not os.path.exists(manifest):
@@ -210,7 +258,8 @@ def get_local_version(addin_name):
         return "?"
 
 def get_github_version(addin_name):
-    repo = KNOWN_REPOS.get(addin_name)
+    repos = load_repos()
+    repo = repos.get(addin_name)
     if not repo:
         return "?"
     raw_url = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/') + '/main/' + addin_name + '.manifest'
@@ -219,7 +268,14 @@ def get_github_version(addin_name):
             data = json.loads(resp.read().decode())
             return data.get('version', '?')
     except:
-        return "?"
+        # Try master branch
+        try:
+            raw_url = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/') + '/master/' + addin_name + '.manifest'
+            with urllib.request.urlopen(raw_url, timeout=5) as resp:
+                data = json.loads(resp.read().decode())
+                return data.get('version', '?')
+        except:
+            return "?"
 
 def is_outdated(addin_name):
     local = get_local_version(addin_name)
@@ -270,29 +326,25 @@ def install_from_github(repo_url):
             shutil.rmtree(target)
         shutil.copytree(os.path.dirname(manifest_file), target)
 
+        # Remember the path
+        save_repo(addin_name, repo_url)
+
         return f"Files updated: {addin_name}"
 
     except Exception as e:
         return f"Install failed: {str(e)}"
 
 def update_and_restart(addin_name):
-    """Stop (best effort) → update files → restart (best effort)."""
     try:
-        repo_url = KNOWN_REPOS.get(addin_name)
+        repos = load_repos()
+        repo_url = repos.get(addin_name)
         if not repo_url:
-            return f"No GitHub URL configured for {addin_name}"
+            return f"No GitHub path configured for {addin_name}. Use Edit to set one."
 
-        # Best-effort stop message (Fusion API cannot fully stop other add-ins programmatically)
         msg = f"{addin_name}:\n"
-
-        # Update files
         result = install_from_github(repo_url)
         msg += result + "\n"
-
-        # Best-effort restart guidance
-        msg += (f"To restart: Scripts and Add-Ins → select {addin_name} → Stop → Run\n"
-                f"(Fusion API does not allow fully automatic stop/restart of other add-ins.)")
-
+        msg += (f"To restart: Scripts and Add-Ins → select {addin_name} → Stop → Run")
         return msg
 
     except Exception as e:
