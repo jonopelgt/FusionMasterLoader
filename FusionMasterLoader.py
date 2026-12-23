@@ -13,7 +13,7 @@ import zipfile
 import shutil
 import tempfile
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 ADDINS_DIR = os.path.join(
     os.getenv('APPDATA') if os.name == 'nt' else os.path.expanduser('~/Library/Application Support'),
     'Autodesk', 'Autodesk Fusion 360', 'API', 'AddIns'
@@ -345,7 +345,39 @@ def install_from_github(repo_url):
     except Exception as e:
         return f"Install failed: {str(e)}"
 
+def restart_addin(addin_name):
+    """Stop the add-in if running, then start it again using app.scripts."""
+    try:
+        scripts = app.scripts
+        if not scripts:
+            return "Could not access scripts collection"
+        target = None
+        for s in scripts:
+            if s and s.isValid and s.name == addin_name:
+                target = s
+                break
+        if not target:
+            return f"Add-in '{addin_name}' not found in scripts list"
+        was_running = False
+        try:
+            if target.isRunning:
+                target.stop()
+                was_running = True
+        except:
+            pass
+        # Small delay so Fusion finishes unloading
+        import time
+        time.sleep(0.5)
+        success = target.run(False)  # False = don't wait (add-ins run continuously)
+        if success:
+            return f"Restarted {addin_name}" + (" (was running)" if was_running else "")
+        else:
+            return f"Updated files for {addin_name} but restart returned false"
+    except Exception as e:
+        return f"Restart failed for {addin_name}: {str(e)}"
+
 def update_and_restart(addin_name):
+    """Update files from GitHub then automatically restart the add-in."""
     try:
         repos = load_repos()
         repo_url = repos.get(addin_name)
@@ -353,9 +385,12 @@ def update_and_restart(addin_name):
             return f"No GitHub path configured for {addin_name}. Use Edit to set one."
 
         msg = f"{addin_name}:\n"
+        # Update the files first
         result = install_from_github(repo_url)
         msg += result + "\n"
-        msg += (f"To restart: Scripts and Add-Ins → select {addin_name} → Stop → Run")
+        # Then restart
+        restart_msg = restart_addin(addin_name)
+        msg += restart_msg
         return msg
 
     except Exception as e:
